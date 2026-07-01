@@ -1,0 +1,1 @@
+"""Parts description translator package."""
