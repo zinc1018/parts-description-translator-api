@@ -4,20 +4,25 @@ from typing import Dict, List, Optional, Union
 
 from fastapi import FastAPI, Query
 
-from .config import DEFAULT_DB_PATH, SCHEMA_PATH, SEED_PATH
+from .config import DEFAULT_DB_PATH, HF_ENDPOINT, HF_TOKEN, SCHEMA_PATH, SEED_PATH, TRANSLATOR_PROVIDER
 from .repository import PartsRepository
-from .translator import MockFrenchTranslator
+from .translator import HuggingFaceTranslator, MockFrenchTranslator
 from .workflow import TranslationWorkflow
 
 
 app = FastAPI(title="Parts Description Translator API")
+
+if TRANSLATOR_PROVIDER == "huggingface" and HF_ENDPOINT and HF_TOKEN:
+    translator = HuggingFaceTranslator(endpoint_url=HF_ENDPOINT, api_token=HF_TOKEN)
+else:
+    translator = MockFrenchTranslator()
 
 repository = PartsRepository(DEFAULT_DB_PATH)
 repository.initialize_database(
     schema_sql=SCHEMA_PATH.read_text(encoding="utf-8"),
     seed_sql=SEED_PATH.read_text(encoding="utf-8"),
 )
-workflow = TranslationWorkflow(repository, MockFrenchTranslator())
+workflow = TranslationWorkflow(repository, translator)
 
 
 @app.get("/health")

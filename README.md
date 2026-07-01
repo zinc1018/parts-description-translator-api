@@ -28,10 +28,23 @@ The service:
 - `docs/`
   Architecture and design notes.
 
+## Environment
+
+Copy `.env.example` to `.env` and set:
+- `PARTS_TRANSLATOR_PROVIDER=mock` for local development
+- `PARTS_TRANSLATOR_PROVIDER=huggingface` for the Hugging Face-backed client
+- `PARTS_TRANSLATOR_HF_ENDPOINT` and `PARTS_TRANSLATOR_HF_TOKEN` for the live translation API
+
 ## Run The API
 
 ```sh
 uvicorn src.parts_translator.api:app --reload
+```
+
+Or:
+
+```sh
+./run.sh
 ```
 
 ## Example Endpoints
