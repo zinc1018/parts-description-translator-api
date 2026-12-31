@@ -30,10 +30,21 @@ The service:
 
 ## Environment
 
-Copy `.env.example` to `.env` and set:
+Copy `.env.example` to `.env` and set (see [security and migration checklist](docs/security-hardening.md)):
 - `PARTS_TRANSLATOR_PROVIDER=mock` for local development
 - `PARTS_TRANSLATOR_PROVIDER=huggingface` for the Hugging Face-backed client
-- `PARTS_TRANSLATOR_HF_ENDPOINT` and `PARTS_TRANSLATOR_HF_TOKEN` for the live translation API
+- `PARTS_TRANSLATOR_READER_TOKEN` and `PARTS_TRANSLATOR_WRITER_TOKEN` to separate read and write credentials
+- `PARTS_TRANSLATOR_HF_ENDPOINT`, `PARTS_TRANSLATOR_HF_TOKEN`, and `PARTS_TRANSLATOR_MODEL_REVISION` for the approved dedicated inference endpoint
+- `PARTS_TRANSLATOR_ENV=production` for live operation; mock write-back defaults to disabled and requires explicit development opt-in
+
+Install the tested Python 3.12 Linux runtime dependencies first:
+
+```sh
+python -m pip install --require-hashes -r requirements.lock
+```
+
+All catalogue/translation routes require `Authorization: Bearer <role-token>`.
+Only the writer may call `POST /translate/run`. `GET /health` is public liveness.
 
 ## Run The API
 
@@ -69,11 +80,11 @@ Implemented now:
 - mock translation provider for development and tests,
 - batch translation workflow,
 - API endpoints,
-- unit tests.
+- unit tests, security checks and atomic translation provenance.
 
 Not implemented yet:
-- real Hugging Face auth and deployment config,
+- verified live Hugging Face deployment and model attestation,
 - async job queue,
-- retry policy and rate limiting,
+- ingress rate limiting,
 - production database adapters beyond SQLite,
-- audit trail and operator approval flow.
+- individual operator identity and separate approval flow.

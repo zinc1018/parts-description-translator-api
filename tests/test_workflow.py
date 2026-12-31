@@ -18,7 +18,7 @@ class WorkflowTests(unittest.TestCase):
         self.database_path = Path(self.temp_dir.name) / "parts.sqlite3"
         self.repository = PartsRepository(self.database_path)
         self.repository.initialize_database(SCHEMA_SQL, SEED_SQL)
-        self.workflow = TranslationWorkflow(self.repository, MockFrenchTranslator())
+        self.workflow = TranslationWorkflow(self.repository, MockFrenchTranslator(), allow_mock_write=True)
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()

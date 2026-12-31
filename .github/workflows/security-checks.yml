@@ -1,0 +1,29 @@
+name: Security checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install hash-locked runtime
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes -r requirements.lock
+      - name: Install isolated audit tooling
+        run: |
+          python -m venv "${RUNNER_TEMP}/audit"
+          "${RUNNER_TEMP}/audit/bin/python" -m pip install pip-audit==2.10.1
+      - name: Test and audit
+        run: |
+          PATH="$PWD/.venv/bin:$PATH" AUDIT_PYTHON="${RUNNER_TEMP}/audit/bin/python" sh scripts/check-security.sh
