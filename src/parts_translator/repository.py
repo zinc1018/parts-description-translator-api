@@ -7,6 +7,10 @@ from typing import List, Optional, Union
 from .models import PartRecord
 
 
+class TranslationConflict(Exception):
+    pass
+
+
 class PartsRepository:
     def __init__(self, database_path: Union[str, Path]) -> None:
         self.database_path = str(database_path)
@@ -56,17 +60,26 @@ class PartsRepository:
             for row in rows
         ]
 
-    def update_translation(self, part_id: int, description_fr: str) -> None:
+    def update_translations(self, translations, provider: str, model_id: str,
+                            revision: str, provenance: str) -> None:
+        """Commit the entire batch and its provenance atomically; reject stale rows."""
         connection = self._connect()
         try:
-            connection.execute(
-                """
-                UPDATE parts_catalog
-                SET description_fr = ?, translation_status = 'translated'
-                WHERE id = ?
-                """,
-                (description_fr, part_id),
-            )
-            connection.commit()
+            with connection:
+                for part, description_fr in translations:
+                    cursor = connection.execute(
+                        """UPDATE parts_catalog SET description_fr = ?, translation_status = 'translated'
+                           WHERE id = ? AND translation_status = 'pending' AND description_en = ?
+                           AND description_fr IS ?""",
+                        (description_fr, part.id, part.description_en, part.description_fr),
+                    )
+                    if cursor.rowcount != 1:
+                        raise TranslationConflict("Part changed")
+                    connection.execute(
+                        """INSERT INTO translation_audit
+                           (part_id, description_en, description_fr, provider, model_id, model_revision, provenance)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (part.id, part.description_en, description_fr, provider, model_id, revision, provenance),
+                    )
         finally:
             connection.close()

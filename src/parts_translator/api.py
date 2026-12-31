@@ -1,71 +1,72 @@
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Union
+import secrets
+from typing import Optional
 
-from fastapi import FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .config import DEFAULT_DB_PATH, HF_ENDPOINT, HF_TOKEN, SCHEMA_PATH, SEED_PATH, TRANSLATOR_PROVIDER
-from .repository import PartsRepository
-from .translator import HuggingFaceTranslator, MockFrenchTranslator
+from .config import SCHEMA_PATH, SEED_PATH, Settings
+from .repository import PartsRepository, TranslationConflict
+from .translator import HuggingFaceTranslator, MockFrenchTranslator, TranslationError
 from .workflow import TranslationWorkflow
 
 
-app = FastAPI(title="Parts Description Translator API")
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(title="Parts Description Translator API")
+    translator = (
+        HuggingFaceTranslator(settings.hf_endpoint, settings.hf_token, settings.model_revision)
+        if settings.provider == "huggingface" else MockFrenchTranslator()
+    )
+    repository = PartsRepository(settings.database_path)
+    repository.initialize_database(
+        schema_sql=SCHEMA_PATH.read_text(encoding="utf-8"),
+        seed_sql=SEED_PATH.read_text(encoding="utf-8") if settings.environment == "development" else None,
+    )
+    workflow = TranslationWorkflow(repository, translator, allow_mock_write=settings.allow_mock_write)
+    bearer = HTTPBearer(auto_error=False)
 
-if TRANSLATOR_PROVIDER == "huggingface" and HF_ENDPOINT and HF_TOKEN:
-    translator = HuggingFaceTranslator(endpoint_url=HF_ENDPOINT, api_token=HF_TOKEN)
-else:
-    translator = MockFrenchTranslator()
+    def role(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> str:
+        received = credentials.credentials.encode("utf-8") if credentials else b""
+        if received:
+            if settings.writer_token and secrets.compare_digest(received, settings.writer_token.encode()):
+                return "writer"
+            if settings.reader_token and secrets.compare_digest(received, settings.reader_token.encode()):
+                return "reader"
+        raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Bearer"})
 
-repository = PartsRepository(DEFAULT_DB_PATH)
-repository.initialize_database(
-    schema_sql=SCHEMA_PATH.read_text(encoding="utf-8"),
-    seed_sql=SEED_PATH.read_text(encoding="utf-8"),
-)
-workflow = TranslationWorkflow(repository, translator)
+    def require_writer(current_role: str = Depends(role)):
+        if current_role != "writer":
+            raise HTTPException(403, "Write permission required")
+        if settings.provider == "mock" and not settings.allow_mock_write:
+            raise HTTPException(403, "Mock write-back disabled")
 
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+    @app.get("/parts/pending", dependencies=[Depends(role)])
+    def pending_parts(limit: int = Query(default=10, ge=1, le=100)):
+        return repository.get_pending_parts(limit=limit)
 
+    @app.post("/translate/preview", dependencies=[Depends(role)])
+    def preview_translation(limit: int = Query(default=10, ge=1, le=100)):
+        try:
+            items = workflow.preview(limit=limit)
+        except TranslationError:
+            raise HTTPException(502, "Translation provider unavailable or returned invalid data") from None
+        return {"count": len(items), "items": items}
 
-@app.get("/parts/pending")
-def pending_parts(limit: int = Query(default=10, ge=1, le=100)) -> List[Dict[str, Union[str, int, None]]]:
-    parts = repository.get_pending_parts(limit=limit)
-    return [
-        {
-            "id": part.id,
-            "part_number": part.part_number,
-            "description_en": part.description_en,
-            "description_fr": part.description_fr,
-            "translation_status": part.translation_status,
-        }
-        for part in parts
-    ]
+    @app.post("/translate/run", dependencies=[Depends(require_writer)])
+    def run_translation(limit: int = Query(default=10, ge=1, le=100)):
+        try:
+            return workflow.run(limit=limit)
+        except TranslationError:
+            raise HTTPException(502, "Translation provider unavailable or returned invalid data") from None
+        except TranslationConflict:
+            raise HTTPException(409, "Parts changed concurrently; preview again") from None
 
-
-@app.post("/translate/preview")
-def preview_translation(limit: int = Query(default=10, ge=1, le=100)) -> dict[str, object]:
-    items = workflow.preview(limit=limit)
-    return {
-        "count": len(items),
-        "items": [
-            {
-                "part_number": item.part_number,
-                "description_en": item.description_en,
-                "translated_preview": item.translated_preview,
-            }
-            for item in items
-        ],
-    }
+    return app
 
 
-@app.post("/translate/run")
-def run_translation(limit: int = Query(default=10, ge=1, le=100)) -> dict[str, object]:
-    summary = workflow.run(limit=limit)
-    return {
-        "processed": summary.processed,
-        "updated": summary.updated,
-        "part_numbers": summary.part_numbers,
-    }
+app = create_app(Settings.from_env())
